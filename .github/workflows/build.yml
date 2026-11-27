@@ -7,8 +7,8 @@ on:
         description: Rebuild current upstream SHA and replace its release assets
         type: boolean
         default: false
-  schedule:
-    - cron: '17 * * * *'
+  repository_dispatch:
+    types: [upstream-updated]
   push:
     branches: [main]
     paths:

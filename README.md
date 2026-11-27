@@ -35,8 +35,8 @@ The explicit `six` dependency handles the undeclared import encountered in the i
 
 ## Automatic upstream tracking
 
-- GitHub Actions checks the official `Kaggle/kaggle-cli` **main branch every hour at minute 17**, and can also be triggered with **Run workflow**.
-- It resolves one full upstream commit SHA. New commits trigger builds even if the upstream package version is unchanged.
+- There is **no scheduled polling**. Checks start on a manual **Run workflow**, a build-configuration push to this repository, or an authenticated `repository_dispatch` event of type `upstream-updated`.
+- Each triggered check resolves the official `Kaggle/kaggle-cli` main branch to one full commit SHA. A previously unpublished commit triggers a build even if the upstream package version is unchanged.
 - Source is downloaded from that immutable official commit; new builds do not just re-download the current PyPI package.
 - An Ubuntu 24.04 container runs as **linux/s390x under QEMU** on a GitHub-hosted runner. The script asserts the architecture before building.
 - The workflow builds the universal CLI wheel and downloads compatible s390x dependency wheels. If a required binary wheel is unavailable, the build fails visibly rather than silently substituting another architecture.
@@ -44,7 +44,21 @@ The explicit `six` dependency handles the undeclared import encountered in the i
 - Only successful builds are published, using `upstream-<full SHA>` release tags. Main-branch snapshots are marked **prereleases**, not official stable Kaggle releases.
 - Failed or interrupted builds are retried by subsequent runs. Already completed releases are skipped. Releases contain source, the CLI wheel, the offline bundle, an upstream license, build metadata and SHA-256 checksums.
 
-This is polling, not an instantaneous upstream push hook. GitHub may delay scheduled runs, and public-repository schedules can be disabled after 60 days without repository activity. Check the Actions page if updates stop; manually run or re-enable the workflow as needed. No personal access token or custom repository secret is needed: publishing uses the job-scoped `GITHUB_TOKEN`.
+**The event receiver is configured, but an automatic upstream event sender is not connected.** GitHub does not forward another repository's `push` or `release` events to this repository. A genuine push-based integration requires the upstream maintainers to configure a webhook/workflow, or an authorized external notification service. An external poller still constitutes polling even if it dispatches only after detecting changes. Forking or starring the upstream repository does not enable cross-repository push triggers.
+
+An authorized sender can notify this repository using the [repository dispatch API](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event):
+
+```sh
+gh api --method POST repos/AnnaofArendelle/kaggle-cli-s390x/dispatches \
+  -f event_type=upstream-updated
+```
+
+The sender needs credentials authorized to dispatch to this repository (for example, a fine-grained token with repository Contents write permission). Do not place sender credentials in public files or in the upstream build environment. The receiver ignores the event payload and independently resolves the official upstream main branch, so a notification cannot select arbitrary build source. Publication itself uses the job-scoped `GITHUB_TOKEN` and needs no custom repository secret. Until a sender is connected, use **Run workflow** for upstream checks.
+
+## QEMU and Actions usage
+
+This workflow uses Docker's [setup-qemu-action](https://github.com/docker/setup-qemu-action) for user-mode cross-architecture emulation. Its work is limited to building, testing and publishing this repository's software. That purpose is consistent with the software-project uses described in the [GitHub Actions additional terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#actions). The workflow does not start unrelated computation or persistent services.
+
 
 Action revisions and the Ubuntu/QEMU image digests are pinned. Package versions are resolved at build time and recorded in the bundle and manifest. Apt repositories, Python dependencies and hosted runners can change; this pipeline is traceable, not guaranteed bit-for-bit reproducible. A successful commit is not automatically rebuilt for dependency-only updates. To refresh dependencies or rebuild after changing this pipeline, select **Run workflow → force**; this deliberately replaces the assets for the current upstream SHA and records the new dependency versions. Raise the CPython target deliberately if upstream stops supporting Python 3.12.
 
