@@ -105,6 +105,7 @@ def main():
             "installed_packages": report["installed_packages"],
             "validation": report["checks"],
             "workflow_run": os.environ.get("BUILD_RUN_URL"),
+            "builder_repository_commit": os.environ.get("BUILD_REPOSITORY_SHA"),
         }
         (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         (output / "BUILD-INFO.md").write_text(

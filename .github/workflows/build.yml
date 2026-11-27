@@ -65,10 +65,11 @@ jobs:
         env:
           UPSTREAM_SHA: ${{ needs.resolve.outputs.sha }}
           BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUILD_REPOSITORY_SHA: ${{ github.sha }}
         run: |
           docker run --rm --platform linux/s390x \
             --volume "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
-            --env UPSTREAM_SHA --env BUILD_RUN_URL --env BUILD_EXECUTION=QEMU-linux-s390x \
+            --env UPSTREAM_SHA --env BUILD_RUN_URL --env BUILD_REPOSITORY_SHA --env BUILD_EXECUTION=QEMU-linux-s390x \
             ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
             bash -euc '
               export DEBIAN_FRONTEND=noninteractive
@@ -106,16 +107,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
-          BUILD_REPOSITORY_SHA: ${{ github.sha }}
+          RELEASE_TARGET_REF: ${{ github.event.repository.default_branch }}
         run: |
           VERSION=$(python3 -c 'import json; print(json.load(open("output/manifest.json"))["upstream_version"])')
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --draft --prerelease \
-              --target "$BUILD_REPOSITORY_SHA" \
+              --target "$RELEASE_TARGET_REF" \
               --title "Kaggle $VERSION · s390x · ${RELEASE_TAG:9:12}" \
               --notes-file output/BUILD-INFO.md
           fi
           gh release upload "$RELEASE_TAG" output/* --clobber
           gh release edit "$RELEASE_TAG" --draft=false --prerelease \
+            --target "$RELEASE_TARGET_REF" \
             --title "Kaggle $VERSION · s390x · ${RELEASE_TAG:9:12}" \
             --notes-file output/BUILD-INFO.md
