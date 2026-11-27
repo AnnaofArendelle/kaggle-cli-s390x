@@ -1,0 +1,121 @@
+name: Build Kaggle CLI for s390x
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild current upstream SHA and replace its release assets
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'scripts/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-s390x-release
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.upstream.outputs.sha }}
+      tag: ${{ steps.upstream.outputs.tag }}
+      build: ${{ steps.upstream.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test upstream rebuild decisions
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Resolve official upstream main
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_REBUILD: ${{ inputs.force || false }}
+        run: python3 scripts/resolve_upstream.py
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch immutable official source
+        env:
+          UPSTREAM_SHA: ${{ needs.resolve.outputs.sha }}
+        run: python3 scripts/fetch_upstream.py --commit "$UPSTREAM_SHA" --source work/upstream --output output
+      - name: Enable s390x emulation
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+        with:
+          platforms: s390x
+          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+      - name: Build and verify on linux/s390x
+        env:
+          UPSTREAM_SHA: ${{ needs.resolve.outputs.sha }}
+          BUILD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          docker run --rm --platform linux/s390x \
+            --volume "$GITHUB_WORKSPACE:/workspace" --workdir /workspace \
+            --env UPSTREAM_SHA --env BUILD_RUN_URL --env BUILD_EXECUTION=QEMU-linux-s390x \
+            ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b \
+            bash -euc '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends python3 python3-venv ca-certificates
+              python3 -m venv /tmp/build-venv
+              /tmp/build-venv/bin/python -m pip install --upgrade pip
+              /tmp/build-venv/bin/python scripts/build.py \
+                --source work/upstream --output output --commit "$UPSTREAM_SHA"
+            '
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kaggle-s390x-${{ needs.resolve.outputs.sha }}
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kaggle-s390x-${{ needs.resolve.outputs.sha }}
+          path: output
+      - name: Check asset integrity
+        working-directory: output
+        run: sha256sum --check SHA256SUMS
+      - name: Publish upstream snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          BUILD_REPOSITORY_SHA: ${{ github.sha }}
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("output/manifest.json"))["upstream_version"])')
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --draft --prerelease \
+              --target "$BUILD_REPOSITORY_SHA" \
+              --title "Kaggle $VERSION · s390x · ${RELEASE_TAG:9:12}" \
+              --notes-file output/BUILD-INFO.md
+          fi
+          gh release upload "$RELEASE_TAG" output/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease \
+            --title "Kaggle $VERSION · s390x · ${RELEASE_TAG:9:12}" \
+            --notes-file output/BUILD-INFO.md

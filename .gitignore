@@ -1,0 +1,16 @@
+# Generated build/runtime state must never enter the public repository.
+.venv*/
+.build-venv/
+__pycache__/
+*.py[cod]
+work/
+output/
+dist/
+*.whl
+*.tar.gz
+.env
+.env.*
+.kaggle/
+kaggle.json
+access_token
+credentials.json
